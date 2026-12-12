@@ -14,3 +14,9 @@ declare namespace Cloudflare {
     ALLOW_ALL_HOSTS?: unknown;
   }
 }
+
+// Vite raw-text imports, used by the tests.
+declare module "*?raw" {
+  const text: string;
+  export default text;
+}

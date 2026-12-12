@@ -127,6 +127,22 @@ async function withPage<R extends object>(
   }
 }
 
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/**
+ * Copies the screenshot into a plain Uint8Array (Puppeteer may return a Buffer subclass) so it
+ * crosses RPC as plain bytes, and refuses anything that is empty or not a PNG. The message carries
+ * no URL.
+ */
+export function toPngBytes(data: Uint8Array): Uint8Array {
+  const bytes = new Uint8Array(data);
+  if (bytes.length === 0) throw new SafeError("The browser returned an empty screenshot.");
+  if (!PNG_SIGNATURE.every((byte, i) => bytes[i] === byte)) {
+    throw new SafeError("The browser returned a screenshot that is not a PNG.");
+  }
+  return bytes;
+}
+
 export async function captureScreenshot(
   binding: Fetcher,
   policy: PolicyConfig,
@@ -135,7 +151,7 @@ export async function captureScreenshot(
 ): Promise<ImageResult> {
   const size = VIEWPORTS[viewport];
   return withPage(binding, policy, url, size, async (page) => {
-    const data = (await page.screenshot({ type: "png" })) as Uint8Array;
+    const data = toPngBytes((await page.screenshot({ type: "png" })) as Uint8Array);
     return { viewport, ...size, mediaType: "image/png" as const, data };
   });
 }
