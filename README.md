@@ -4,7 +4,17 @@ Read-only screenshots and page text, allowlisted by host.
 
 A [Cloudflare OS](https://github.com/cloudflare/cloudflare-os) Gatekeeper that wraps Cloudflare Browser Run. An agent can ask it for a screenshot of a page or for the visible text of a page, on hosts the operator has listed, and nothing else.
 
-Status: early. It was built for a one-person web business. The policy code is unit tested. **Not yet verified: the request interception running against a live Browser Run session** (redirect aborts, popups, the error mapping). That needs a deployment and has not been done for this version. Treat the browser-side behavior described below as intended, not proven. The API may change.
+Status: early. It was built for a one-person web business, and the policy code is unit tested.
+
+Verified live, on one cloudflare-os-starter deployment, on 2026-12-12:
+
+- A desktop screenshot of an allowlisted page worked, and `finalUrl` was correct.
+- A request for `example.com`, which was not on the list, was refused.
+- `renderText` on an allowlisted site worked.
+- An allowlisted path that answers with a 302 redirect to `example.com` was refused at the redirect hop, and no screenshot was produced.
+- The configuration path below worked end to end: `ALLOWED_HOSTS` and `DAILY_CAP` set as Worker secrets survived a `cf-os deploy`.
+
+Not verified live: popups and `window.open`, the daily cap actually refusing a call, `ALLOW_ALL_HOSTS`, macOS, and any starter other than that one. Known limits, described in detail below: a popup's first request can be made before its interception is attached; WebSockets, service workers and CORS preflight requests are outside interception; DNS resolution is not checked; the daily cap is per Gatekeeper instance. The API may change.
 
 Credit: the Gatekeeper scaffolding (the RPC classes, validators, vendor and account wiring, and the icon) is adapted from the example `packages/custom-gatekeeper` in [cloudflare-os-starter](https://github.com/cloudflare/cloudflare-os-starter), which is Apache-2.0 like this repository. The browser, policy and tests are new.
 
@@ -72,7 +82,7 @@ pnpm exec wrangler secret put DAILY_CAP --name <your-custom-gatekeeper-worker>
 pnpm exec wrangler secret put ALLOW_ALL_HOSTS --name <your-custom-gatekeeper-worker>   # optional, risky
 ```
 
-**This workflow is unverified.** The secret route comes from reading the starter's code and Cloudflare's documented behavior. It has not been run on a deployment, and neither has the rest of this install path. To check it yourself:
+This workflow worked on one deployment: the two secrets were set in the dashboard, survived a `cf-os deploy`, and the Gatekeeper used them. It was not tried with `ALLOW_ALL_HOSTS`, and not through `wrangler secret put` (the token used there lacked permission to write secrets, so the dashboard was used instead). To check it on yours:
 
 1. After `cf-os deploy`, run `pnpm exec wrangler secret list --name <worker>` and confirm the names you set are listed.
 2. Run `cf-os deploy` again and list the secrets again. They should still be there.
