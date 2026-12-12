@@ -14,7 +14,7 @@
   "vars": {
     // Comma-separated bare hosts. Empty refuses every URL.
     "ALLOWED_HOSTS": "example.com,example.org",
-    // Calls per UTC day across the whole Gatekeeper.
+    // Calls per UTC day, per Gatekeeper instance.
     "DAILY_CAP": "50"
     // "ALLOW_ALL_HOSTS": "true"   // Risky opt-in; see the README before setting it.
   },

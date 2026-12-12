@@ -11,7 +11,7 @@
   "type": "module",
   "main": "./src/index.ts",
   "scripts": {
-    "types": "wrangler types && sed -i \"s|./.wrangler/validate/src/index|./src/index|\" worker-configuration.d.ts",
+    "types": "node scripts/gen-types.mjs",
     "types:check": "pnpm run types && tsc --noEmit",
     "test": "vitest run",
     "deploy:dry-run": "wrangler deploy --dry-run"

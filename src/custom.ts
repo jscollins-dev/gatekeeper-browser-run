@@ -20,7 +20,7 @@ import type {
   VendorDescription,
 } from "@gadgets/workshop-shared/gatekeeper";
 import type { BrowserSession, BrowserViewport, ImageResult, RenderedText } from "./types.js";
-import { type PolicyConfig, checkUrl, checkViewport, dayKey, parseCap, parsePolicy } from "./policy.js";
+import { type PolicyConfig, checkUrl, checkViewport, dayKey, parseCap, parsePolicy, redactUrl } from "./policy.js";
 import { captureScreenshot, captureText } from "./browser.js";
 import TYPES_CODE from "./types-code.js";
 
@@ -57,8 +57,16 @@ export function describeCustomAccount(): AccountDescription {
   };
 }
 
-/** Counts one call against the daily cap; throws when the cap is spent. */
-export type CallCounter = () => Promise<void>;
+/**
+ * The daily cap, in two steps. `check()` refuses early when the cap is already spent; `spend()`
+ * counts one call and re-checks, so concurrent calls cannot pass together. A call is counted once
+ * it is authorized, before the browser starts, so a call that then fails in the browser still counts
+ * (it costs a browser session), and a call that is refused or not approved does not.
+ */
+export interface CallCounter {
+  check(): Promise<void>;
+  spend(): Promise<void>;
+}
 
 @validateRpc()
 export class CustomSessionImpl extends RpcTarget implements BrowserSession {
@@ -78,25 +86,28 @@ export class CustomSessionImpl extends RpcTarget implements BrowserSession {
   async screenshot(url: string, viewport: BrowserViewport): Promise<ImageResult> {
     const target = checkUrl(url, this.#policy);
     const size = checkViewport(viewport);
-    await this.#count();
+    await this.#count.check();
     await this.#approvalQueue.authorizeObservation({
       title: `Screenshot ${target.hostname} (${size})`,
-      description: `Render ${target.toString()} in a headless browser at the ${size} viewport and return a PNG.`,
+      // Scheme, host and path only: the query string and fragment stay out of the log.
+      description: `Render ${redactUrl(target)} in a headless browser at the ${size} viewport and return a PNG. Redirects off the allowlist are refused.`,
       // Public pages on the allowlisted hosts: the same for everyone, so no resource restricts who may see them.
       subresources: [],
     });
-    return captureScreenshot(this.#browser, target, size);
+    await this.#count.spend();
+    return captureScreenshot(this.#browser, this.#policy, target, size);
   }
 
   async renderText(url: string): Promise<RenderedText> {
     const target = checkUrl(url, this.#policy);
-    await this.#count();
+    await this.#count.check();
     await this.#approvalQueue.authorizeObservation({
       title: `Read text of ${target.hostname}`,
-      description: `Render ${target.toString()} in a headless browser and return its visible text.`,
+      description: `Render ${redactUrl(target)} in a headless browser and return its visible text. Redirects off the allowlist are refused.`,
       subresources: [],
     });
-    return captureText(this.#browser, target);
+    await this.#count.spend();
+    return captureText(this.#browser, this.#policy, target);
   }
 
   [Symbol.dispose](): void {
@@ -130,14 +141,20 @@ export class CustomGatekeeper extends DurableObject<Cloudflare.Env> implements G
   }
 
   async startSession(approvalQueue: RpcStub<ApprovalQueue>): Promise<BrowserSession> {
+    // Throws on an invalid DAILY_CAP, so a misconfigured Gatekeeper fails loudly instead of guessing.
     const cap = parseCap(this.env.DAILY_CAP);
-    const count: CallCounter = async () => {
-      const key = dayKey(new Date());
-      const used = (await this.ctx.storage.get<number>(key)) ?? 0;
-      if (used >= cap) {
-        throw new Error(`Refused: the daily browser call cap (${cap}) is spent. It resets at 00:00 UTC.`);
-      }
-      await this.ctx.storage.put(key, used + 1);
+    const used = async () => (await this.ctx.storage.get<number>(dayKey(new Date()))) ?? 0;
+    const spent = () => new Error(`Refused: the daily browser call cap (${cap}) is spent. It resets at 00:00 UTC.`);
+    const count: CallCounter = {
+      check: async () => {
+        if ((await used()) >= cap) throw spent();
+      },
+      spend: async () => {
+        const key = dayKey(new Date());
+        const n = (await this.ctx.storage.get<number>(key)) ?? 0;
+        if (n >= cap) throw spent();
+        await this.ctx.storage.put(key, n + 1);
+      },
     };
     return new CustomSessionImpl(approvalQueue.dup(), this.env.BROWSER, count, parsePolicy(this.env));
   }

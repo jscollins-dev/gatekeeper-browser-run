@@ -3,7 +3,10 @@ export type BrowserViewport = "desktop" | "mobile" | "tablet";
 
 /** A PNG screenshot of a page at the requested viewport. */
 export interface ImageResult {
+  /** The URL that was requested. */
   url: string;
+  /** Where the page ended up after redirects. Always an allowed URL; an off-list redirect is refused instead. */
+  finalUrl: string;
   viewport: BrowserViewport;
   width: number;
   height: number;
@@ -13,20 +16,25 @@ export interface ImageResult {
 
 /** Rendered page content. */
 export interface RenderedText {
+  /** The URL that was requested. */
   url: string;
+  /** Where the page ended up after redirects. Always an allowed URL; an off-list redirect is refused instead. */
+  finalUrl: string;
   title: string;
   text: string;
 }
 
 /**
  * Read-only view of public web pages through a headless browser. Only https URLs on hosts the
- * operator has allowlisted (exact hosts, plus a leading www.) are accepted; anything else is
- * refused. There is a daily call cap. The session cannot click, type, submit forms or log in.
+ * operator has allowlisted (exact hosts, plus a leading www.) on the default port are accepted;
+ * anything else is refused, and so is a redirect that leaves the list. The page's own scripts run
+ * and may load GET subresources from other origins, but non-GET requests are blocked. There is a
+ * daily call cap. The session cannot click, type, submit forms or log in.
  */
 export interface BrowserSession {
   /** PNG screenshot of the viewport area of an allowlisted page. */
   screenshot(url: string, viewport: BrowserViewport): Promise<ImageResult>;
-  /** Text of an allowlisted page after JavaScript has run. */
+  /** Visible text of an allowlisted page after its scripts have run. */
   renderText(url: string): Promise<RenderedText>;
 }
 `;

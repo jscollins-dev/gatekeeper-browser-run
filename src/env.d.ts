@@ -7,10 +7,10 @@ declare namespace Cloudflare {
     /** Browser Run binding (wrangler.jsonc "browser"). */
     BROWSER: Fetcher;
     /** Comma-separated bare hosts the agent may capture. Empty or unset refuses everything. */
-    ALLOWED_HOSTS?: string;
-    /** Calls per UTC day across the Gatekeeper. Positive integer; default 50. */
-    DAILY_CAP?: string;
+    ALLOWED_HOSTS?: unknown;
+    /** Calls per UTC day across the Gatekeeper. Whole number 0 to 1000000, per Gatekeeper instance; default 50; 0 refuses all. */
+    DAILY_CAP?: unknown;
     /** Only the exact string "true" accepts any public https host. Risky; see the README. */
-    ALLOW_ALL_HOSTS?: string;
+    ALLOW_ALL_HOSTS?: unknown;
   }
 }
