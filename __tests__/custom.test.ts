@@ -5,10 +5,14 @@ import {
   checkViewport,
   dayKey,
   decideRequest,
+  isWellFormedHost,
+  newRefusalLog,
   parseCap,
   parseHosts,
   parsePolicy,
+  recordDecision,
   redactUrl,
+  settleLoad,
 } from "../src/policy.js";
 
 const quiet = () => {};
@@ -104,6 +108,37 @@ describe("allowlist config", () => {
     const warnings: string[] = [];
     parsePolicy({ ALLOWED_HOSTS: raw }, (m) => warnings.push(m));
     expect(warnings).toHaveLength(9);
+    expect(warnings[0]).toMatch(/entry 1 \(\d+ characters\)/);
+  });
+
+  it("never logs a rejected entry's text", () => {
+    const warnings: string[] = [];
+    parsePolicy({ ALLOWED_HOSTS: "https://user:SECRET@example.com/?token=SECRET,ok.example" }, (m) => warnings.push(m));
+    expect(warnings).toHaveLength(1);
+    expect(warnings.join("\n")).not.toMatch(/SECRET|example|token|user/);
+  });
+
+  it("rejects malformed DNS labels", () => {
+    for (const bad of ["a..example", "-a.example", "a-.example", "a_b.example", "x".repeat(64) + ".example", "example..", ".example.com", "example.123", "a b.example"]) {
+      expect(parseHosts(bad).hosts, bad).toEqual([]);
+    }
+    expect(isWellFormedHost("a-b.example")).toBe(true);
+    expect(isWellFormedHost("xn--bcher-kva.example")).toBe(true);
+    expect(isWellFormedHost("x".repeat(63) + ".example")).toBe(true);
+  });
+
+  it("treats trailing dots and www the same in config and requests", () => {
+    const p = parsePolicy({ ALLOWED_HOSTS: "example.com., www.other.example" }, quiet);
+    expect(p.hosts).toEqual(["example.com", "other.example"]);
+    for (const ok of ["https://example.com/", "https://example.com./", "https://www.example.com./", "https://other.example./", "https://www.other.example/"]) {
+      expect(checkUrl(ok, p).href, ok).toBeTruthy();
+    }
+    // "www." is only an alias prefix when a dotted name is left: www.com is a host of its own.
+    const www = parsePolicy({ ALLOWED_HOSTS: "www.com" }, quiet);
+    expect(www.hosts).toEqual(["www.com"]);
+    expect(checkUrl("https://www.com/", www).hostname).toBe("www.com");
+    expect(() => checkUrl("https://com/", www)).toThrow(/Refused/);
+    expect(() => checkUrl("https://example.com../", p)).toThrow(/Refused/);
   });
 
   it("fails safe on a non-string value", () => {
@@ -176,5 +211,52 @@ describe("redaction", () => {
     expect(() => checkViewport("SECRET")).toThrow(/^(?!.*SECRET)/);
     const blocked = decideRequest({ method: "GET", url: "https://evil.test/?token=SECRET", isTopLevelNavigation: true }, policy);
     expect(JSON.stringify(blocked)).not.toContain("SECRET");
+  });
+});
+
+describe("capture refusal (R1)", () => {
+  const nav = (url: string, method = "GET") => ({ method, url, isTopLevelNavigation: true });
+  const sub = (url: string, method = "GET") => ({ method, url, isTopLevelNavigation: false });
+  const record = (log: ReturnType<typeof newRefusalLog>, req: ReturnType<typeof nav>) =>
+    recordDecision(log, req, decideRequest(req, policy));
+
+  it("refuses the capture when a top-level navigation was blocked, even if the load finished on an allowed page", () => {
+    const log = newRefusalLog();
+    record(log, nav("https://example.com/"));
+    record(log, nav("https://evil.test/?token=SECRET"));
+    expect(() => settleLoad(log, ["https://example.com/"], policy)).toThrow(/Refused/);
+    try {
+      settleLoad(log, ["https://example.com/"], policy);
+    } catch (error) {
+      expect((error as Error).message).not.toContain("SECRET");
+    }
+  });
+
+  it("refuses a blocked top-level POST, but not a blocked subresource POST", () => {
+    const withNav = newRefusalLog();
+    record(withNav, nav("https://example.com/", "POST"));
+    expect(() => settleLoad(withNav, ["https://example.com/"], policy)).toThrow(/POST/);
+
+    const withSub = newRefusalLog();
+    record(withSub, sub("https://cdn.other.test/", "POST"));
+    record(withSub, sub("https://example.com/api", "DELETE"));
+    expect(settleLoad(withSub, ["https://example.com/page"], policy).pathname).toBe("/page");
+  });
+
+  it("does not blame a refused subresource for a refused navigation", () => {
+    const log = newRefusalLog();
+    record(log, sub("https://cdn.other.test/", "POST"));
+    record(log, nav("https://evil.test/"));
+    expect(() => settleLoad(log, ["about:blank"], policy)).toThrow(/evil\.test|not on the allowlist/);
+    expect(() => settleLoad(log, ["about:blank"], policy)).not.toThrow(/POST/);
+  });
+
+  it("checks where the page and any popup ended up", () => {
+    const log = newRefusalLog();
+    expect(settleLoad(log, ["https://www.example.com/a", "about:blank"], policy).hostname).toBe("www.example.com");
+    expect(() => settleLoad(log, ["https://evil.test/"], policy)).toThrow(/Refused/);
+    expect(() => settleLoad(log, ["about:blank"], policy)).toThrow(/Refused/);
+    expect(() => settleLoad(log, ["https://example.com/", "https://evil.test/?token=SECRET"], policy)).toThrow(/window/);
+    expect(settleLoad(log, ["https://example.com/", "https://example.org/"], policy).hostname).toBe("example.com");
   });
 });

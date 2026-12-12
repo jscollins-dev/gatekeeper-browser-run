@@ -20,25 +20,50 @@ export interface PolicyConfig {
   allowAll: boolean;
 }
 
-/** Lowercases, drops one trailing dot and a leading "www.". The one rule for config entries and request hosts. */
-function normalizeHost(hostname: string): string {
+/**
+ * Lowercases, drops one trailing dot, and drops a leading "www." when what is left is still a
+ * dotted name (so "www.com" stays as it is). The one rule for config entries and request hosts.
+ */
+export function normalizeHost(hostname: string): string {
   const host = hostname.toLowerCase().replace(/\.$/, "");
-  return host.startsWith("www.") ? host.slice(4) : host;
+  return host.startsWith("www.") && host.slice(4).includes(".") ? host.slice(4) : host;
+}
+
+/**
+ * A well-formed public DNS name: at most 253 characters, at least two labels, each label 1 to 63
+ * letters, digits or hyphens that neither starts nor ends with a hyphen, and a TLD that is not all
+ * digits (which also rules out IPv4 literals). Expects the output of the URL parser, so
+ * internationalized names are already punycode.
+ */
+export function isWellFormedHost(host: string): boolean {
+  if (host.length > 253) return false;
+  const labels = host.split(".");
+  if (labels.length < 2) return false;
+  if (!labels.every((label) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return false;
+  return !/^\d+$/.test(labels[labels.length - 1]!);
+}
+
+/** An allowlist entry that was dropped, described by shape only: its text may hold credentials or a query. */
+export interface RejectedEntry {
+  /** 1-based position in the comma-separated list. */
+  position: number;
+  length: number;
 }
 
 /**
  * Parses ALLOWED_HOSTS (comma-separated bare hostnames) with the rules requests are held to:
- * the URL parser's punycode and case handling, then {@link normalizeHost}. An entry with a scheme,
- * path, query, fragment, port, credentials, wildcard or whitespace, or one the URL parser rejects,
- * is dropped and named in `rejected`. A value that is not a string yields no hosts.
+ * the URL parser's punycode and case handling, {@link normalizeHost}, then {@link isWellFormedHost}.
+ * An entry with a scheme, path, query, fragment, port, credentials, wildcard or whitespace, one the
+ * URL parser rejects, or one that is not a well-formed name, is dropped and reported by position and
+ * length. A value that is not a string yields no hosts.
  */
-export function parseHosts(raw: unknown): { hosts: string[]; rejected: string[] } {
+export function parseHosts(raw: unknown): { hosts: string[]; rejected: RejectedEntry[] } {
   const hosts = new Set<string>();
-  const rejected: string[] = [];
+  const rejected: RejectedEntry[] = [];
   if (typeof raw !== "string") return { hosts: [], rejected };
-  for (const piece of raw.split(",")) {
+  raw.split(",").forEach((piece, index) => {
     const entry = piece.trim();
-    if (!entry) continue;
+    if (!entry) return;
     let host: string | undefined;
     if (!/[/?#:@*\s\\%]/.test(entry)) {
       try {
@@ -47,9 +72,9 @@ export function parseHosts(raw: unknown): { hosts: string[]; rejected: string[] 
         host = undefined;
       }
     }
-    if (host && host.includes(".") && !/^[\d.]+$/.test(host)) hosts.add(host);
-    else rejected.push(entry);
-  }
+    if (host && isWellFormedHost(host)) hosts.add(host);
+    else rejected.push({ position: index + 1, length: entry.length });
+  });
   return { hosts: [...hosts], rejected };
 }
 
@@ -61,8 +86,9 @@ export interface PolicyEnv {
 /** Builds the policy. Rejected allowlist entries are reported through `warn`, never silently. */
 export function parsePolicy(env: PolicyEnv, warn: (message: string) => void = console.warn): PolicyConfig {
   const { hosts, rejected } = parseHosts(env.ALLOWED_HOSTS);
-  for (const entry of rejected) {
-    warn(`ALLOWED_HOSTS: ignoring "${entry}": entries must be bare public host names (no scheme, path, port, wildcard or IP address).`);
+  for (const { position, length } of rejected) {
+    // Position and length only: an entry that was pasted wrong may hold a credential or a query string.
+    warn(`ALLOWED_HOSTS: ignoring entry ${position} (${length} characters): entries must be bare public host names (no scheme, path, port, wildcard or IP address).`);
   }
   if (env.ALLOWED_HOSTS !== undefined && typeof env.ALLOWED_HOSTS !== "string") {
     warn("ALLOWED_HOSTS: not a string, so the allowlist is empty.");
@@ -82,14 +108,6 @@ export function parseCap(raw: unknown): number {
     throw new Error(`DAILY_CAP must be a whole number from 0 to ${MAX_DAILY_CAP} (0 refuses every call).`);
   }
   return Number(text);
-}
-
-/** In allow-all mode, still refuse hosts that are not public names: IP literals and single-label names. */
-function isPublicName(host: string): boolean {
-  if (!host.includes(".")) return false;
-  if (host.includes(":") || host.startsWith("[")) return false;
-  if (/^[\d.]+$/.test(host)) return false;
-  return true;
 }
 
 /** Scheme, host and path only: no credentials, port, query or fragment. For logs and error text. */
@@ -118,14 +136,14 @@ export function checkUrl(raw: string, policy: PolicyConfig): URL {
   if (url.port) {
     throw new Error("Refused: only the default https port (443) is allowed.");
   }
-  const host = url.hostname.toLowerCase().replace(/\.$/, "");
-  if (policy.allowAll) {
-    if (!isPublicName(host)) {
-      throw new Error(`Refused: ${host} is not a public host name.`);
-    }
-    return url;
+  // The same normalization the allowlist entries get, so "example.com." and "www.example.com" match
+  // an entry written either way.
+  const host = normalizeHost(url.hostname);
+  if (!isWellFormedHost(host)) {
+    throw new Error("Refused: the host is not a well-formed public host name.");
   }
-  if (!policy.hosts.includes(normalizeHost(host))) {
+  if (policy.allowAll) return url;
+  if (!policy.hosts.includes(host)) {
     const list = policy.hosts.length ? policy.hosts.join(", ") : "empty: no hosts are configured";
     throw new Error(`Refused: ${host} is not on the allowlist (${list}).`);
   }
@@ -161,6 +179,45 @@ export function decideRequest(request: BrowserRequest, policy: PolicyConfig): Re
     }
   }
   return { allow: true };
+}
+
+/**
+ * What the request hook saw refused. Only a refused top-level navigation (any page, any redirect
+ * hop) makes a capture invalid; a blocked subresource is just a blocked subresource.
+ */
+export interface RefusalLog {
+  /** Reasons for refused top-level navigations, in order. */
+  navigations: string[];
+}
+
+export function newRefusalLog(): RefusalLog {
+  return { navigations: [] };
+}
+
+/** Records a decision. Allowed requests and refused subresources leave the log alone. */
+export function recordDecision(log: RefusalLog, request: BrowserRequest, decision: RequestDecision): void {
+  if (!decision.allow && request.isTopLevelNavigation) log.navigations.push(decision.reason);
+}
+
+/**
+ * Decides whether a finished load may be captured. Throws if any top-level navigation was refused,
+ * even when the load itself then finished on an allowed page, and otherwise checks that the page
+ * ended on an allowed URL and returns it. `urls` is every open page's URL (the first is the page
+ * being captured); a popup that is anywhere but blank or an allowed URL also refuses the capture.
+ */
+export function settleLoad(log: RefusalLog, urls: readonly string[], policy: PolicyConfig): URL {
+  if (log.navigations.length) throw new Error(`Refused: ${log.navigations[0]}`);
+  const [pageUrl, ...popupUrls] = urls;
+  const final = checkUrl(pageUrl ?? "", policy);
+  for (const popup of popupUrls) {
+    if (popup === "about:blank" || popup === "") continue;
+    try {
+      checkUrl(popup, policy);
+    } catch {
+      throw new Error("Refused: the page opened a window that left the allowlist.");
+    }
+  }
+  return final;
 }
 
 export function checkViewport(v: string): BrowserViewport {

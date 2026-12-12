@@ -4,7 +4,7 @@ Read-only screenshots and page text, allowlisted by host.
 
 A [Cloudflare OS](https://github.com/cloudflare/cloudflare-os) Gatekeeper that wraps Cloudflare Browser Run. An agent can ask it for a screenshot of a page or for the visible text of a page, on hosts the operator has listed, and nothing else.
 
-Status: early. It was built for a one-person web business and tested against a real cloudflare-os-starter deployment. The API may change.
+Status: early. It was built for a one-person web business. The policy code is unit tested. **Not yet verified: the request interception running against a live Browser Run session** (redirect aborts, popups, the error mapping). That needs a deployment and has not been done for this version. Treat the browser-side behavior described below as intended, not proven. The API may change.
 
 Credit: the Gatekeeper scaffolding (the RPC classes, validators, vendor and account wiring, and the icon) is adapted from the example `packages/custom-gatekeeper` in [cloudflare-os-starter](https://github.com/cloudflare/cloudflare-os-starter), which is Apache-2.0 like this repository. The browser, policy and tests are new.
 
@@ -28,12 +28,13 @@ The agent has no click, type, form submit or login operation.
 The agent can only ask for a capture. It cannot drive the browser. But the page it asks for is a real page in a real browser, so:
 
 - The page's own JavaScript runs during capture.
-- That JavaScript, and the page's HTML, can load GET subresources (scripts, images, stylesheets, frames, fetches) from any origin, not only allowlisted hosts. This is needed for pages to render. Those requests can reach their servers and show up in their logs, and a GET can have side effects on a badly built site.
-- Requests that are not GET or HEAD (POST, PUT, PATCH, DELETE) are blocked in the browser, for every origin. This covers form posts and script `fetch` writes.
-- Top-level navigation, including every redirect hop and any navigation the page's script starts, must stay on the allowlist. A redirect to another host is aborted and the call fails with a refusal. The final URL is checked again after the load.
+- That JavaScript, and the page's HTML, can load GET subresources (scripts, images, stylesheets, frames, fetches) from any origin, not only allowlisted hosts. This is needed for pages to render. Subresources are not held to the allowlist, the https rule or the port rule: they may be plain http or on any port. Those requests can reach their servers and show up in their logs, and a GET can have side effects on a badly built site.
+- The Worker applies a request policy with Puppeteer request interception. It is attached to the page it opens and to every other page the browser creates during the call (popups, `window.open`). For each request the browser reports on those pages, it blocks any method other than GET or HEAD, whichever origin it goes to. This covers form posts and script `fetch` or `sendBeacon` writes.
+- That is the whole scope of the method restriction. It is per page and per request the browser reports to interception. It does not cover traffic interception does not see, such as WebSocket connections, requests made by service workers, or CORS preflight (`OPTIONS`) requests the browser sends by itself. A popup's interception is attached just after the popup is created, so a request it makes in that moment may not be covered.
+- Top-level navigation on every guarded page, including every redirect hop and any navigation the page's script starts, must stay on the allowlist. A refused navigation aborts that request, and the capture is refused even if the original page finished loading. After the load, and again after the capture, the Worker also checks the URL of the page and of any popup. A popup that is anywhere other than blank or an allowed URL voids the capture.
 - Cookies and state the page sets live only for that one browser session, which is closed after the call.
 
-So read-only means the agent cannot make the browser write, and the Worker never sends a non-GET request on the agent's behalf. It does not mean the page is inert, or that no request leaves the browser except to allowlisted hosts.
+So read-only means the agent cannot drive the browser and the Worker blocks the writes it can see. It does not mean the page is inert, that every write path is covered, or that no request leaves the browser except to allowlisted hosts.
 
 ## Why it is narrow
 
@@ -63,7 +64,22 @@ pnpm exec wrangler secret put ALLOWED_HOSTS --name <your-custom-gatekeeper-worke
 pnpm exec wrangler secret put DAILY_CAP --name <your-custom-gatekeeper-worker>
 ```
 
-Not verified end to end: the secret route is from reading the starter's code and Cloudflare's documented behavior, not from a fresh deployment test. Until the values are set, the allowlist is empty and every call is refused, which is the safe failure. The fallback that needs no secrets is to put your hosts and cap in code as defaults in `src/policy.ts` and redeploy.
+Set all three values the same way. `ALLOW_ALL_HOSTS` is only needed if you accept its risk (see below); leave it unset otherwise:
+
+```sh
+pnpm exec wrangler secret put ALLOWED_HOSTS --name <your-custom-gatekeeper-worker>
+pnpm exec wrangler secret put DAILY_CAP --name <your-custom-gatekeeper-worker>
+pnpm exec wrangler secret put ALLOW_ALL_HOSTS --name <your-custom-gatekeeper-worker>   # optional, risky
+```
+
+**This workflow is unverified.** The secret route comes from reading the starter's code and Cloudflare's documented behavior. It has not been run on a deployment, and neither has the rest of this install path. To check it yourself:
+
+1. After `cf-os deploy`, run `pnpm exec wrangler secret list --name <worker>` and confirm the names you set are listed.
+2. Run `cf-os deploy` again and list the secrets again. They should still be there.
+3. Ask an agent for a screenshot of a host on your list: it should work. Ask for a host that is not on your list: it should be refused with a message naming the allowlist.
+4. To check `DAILY_CAP`, set it to `1`, take one capture, and confirm the second is refused as over the cap. Set it back afterward.
+
+Until the values are set, the allowlist is empty and every call is refused, which is the safe failure. The fallback that needs no secrets is to put your hosts and cap in code as defaults in `src/policy.ts` and redeploy.
 
 ## Configuration
 
@@ -71,7 +87,7 @@ Read from the Worker's environment (variables, or secrets in the starter, see ab
 
 | Name | Default | Meaning |
 | --- | --- | --- |
-| `ALLOWED_HOSTS` | empty | Comma-separated bare hostnames, for example `example.com,example.org`. Entries are normalized like request hosts: lowercased, internationalized names converted to punycode, a leading `www.` and a trailing dot dropped. Entries with a scheme, path, query, fragment, port, credentials, wildcard or whitespace, and IP addresses, are ignored, and each one is named in the Worker log. A value that is not a string gives an empty list. Empty refuses every URL. |
+| `ALLOWED_HOSTS` | empty | Comma-separated bare hostnames, for example `example.com,example.org`. Entries are normalized like request hosts: lowercased, internationalized names converted to punycode, one trailing dot and a leading `www.` dropped (the `www.` only when a dotted name is left, so `www.com` stays `www.com`). Entries with a scheme, path, query, fragment, port, credentials, wildcard or whitespace, IP addresses, and malformed DNS names (empty or over-long labels, characters other than letters, digits and hyphens, a leading or trailing hyphen, fewer than two labels) are ignored. Each is reported in the Worker log by position and length only, never its text. A value that is not a string gives an empty list. Empty refuses every URL. |
 | `DAILY_CAP` | `50` | Calls per UTC day, counted per Gatekeeper instance (see the security model). A plain decimal whole number from 0 to 1,000,000. `0` refuses every call. Anything else (hex, exponent, sign, fraction, spaces, too large) makes the session fail to start with an error naming `DAILY_CAP`, rather than falling back to a guess. |
 | `ALLOW_ALL_HOSTS` | unset | The exact string `true` accepts any public https host and ignores `ALLOWED_HOSTS`. Risky, see below. |
 
@@ -90,7 +106,7 @@ Example `wrangler.jsonc` fragment for a standalone deployment of this Worker, wi
 
 ### About `ALLOW_ALL_HOSTS`
 
-With it on, an agent can have your Worker load any public page it names, including pages an attacker controls, and the text of those pages goes back into the agent's context. That is a prompt injection path. Even in this mode the Gatekeeper still requires https on the default port, refuses credentials in the URL, refuses IP literals and single-label host names, and blocks non-GET requests. Leave it off unless you have thought that through.
+With it on, an agent can have your Worker load any public page it names, including pages an attacker controls, and the text of those pages goes back into the agent's context. That is a prompt injection path. Even in this mode the Gatekeeper still requires https on the default port for the page itself, refuses credentials in the URL, refuses IP literals, single-label and malformed host names, checks every top-level navigation, and applies the same request policy. Leave it off unless you have thought that through.
 
 ## Security model
 
@@ -98,11 +114,11 @@ With it on, an agent can have your Worker load any public page it names, includi
 - An empty or missing allowlist refuses everything. There is no implicit allow-all.
 - Matching is on the exact host name after the normalization above. `evil.example.com` and `example.com.evil.test` do not match `example.com`.
 - `www.` aliasing: a listed `example.com` also allows `www.example.com`, and a listed `www.example.com` also allows `example.com`. The two names are treated as one host even though a site may serve different content on each. List only hosts where that is acceptable.
-- Only the default https port is allowed. A URL with another port is refused, listed host or not.
-- DNS is not checked. The Worker allows by name and does not resolve it. A listed name that someone points at a different server is still allowed. Browser Run fetches from Cloudflare's network, not from yours.
+- Only the default https port is allowed for the page you ask for and for top-level navigations. A URL with another port is refused, listed host or not. Subresources are not held to this: a page's scripts, images and frames can load over http or from any port.
+- DNS is not checked. The Worker allows by name and does not resolve it. A listed name that someone points at a different server is still allowed, and so is a listed name that resolves to a private address, as far as this code can tell: it relies on Browser Run running on Cloudflare's network rather than yours, which it does not test.
 - The daily cap is counted in the Durable Object storage of one Gatekeeper instance. In Cloudflare OS each workspace gets its own instance, so the cap is per workspace per UTC day, not across the deployment. With several workspaces, the deployment-wide ceiling is the cap times the number of workspaces. Moving the count to shared storage was not done.
 - A call is counted after it is authorized and before the browser starts. A call the allowlist refuses, or that is not approved, is not counted. A call that fails inside the browser (a timeout, a blocked redirect) is counted, because it used a browser session. Calls that arrive together are re-checked when counted, so they cannot pass the cap together, though a call can be refused at the cap after it was authorized.
-- Every call records an observation in the Cloudflare OS approval queue before the browser runs. The record and the Gatekeeper's error messages contain scheme, host and path only: no query string, fragment, credentials or port, and never the raw text of an invalid input. The observation is written before the page loads, so it carries the requested URL, not the final one. The final URL is returned to the agent in `finalUrl`.
+- Every call records an observation in the Cloudflare OS approval queue before the browser runs. The record, the Gatekeeper's error messages and its logs contain scheme, host and path only: no query string, fragment, credentials or port, never the raw text of an invalid input, and never the text of a rejected allowlist entry. A failed page load is reported by the error's class name, not its message. The observation is written before the page loads, so it carries the requested URL, not the final one. The final URL is returned to the agent in `finalUrl`.
 - There is no credential. Browser Run is a Worker binding, so there is no API token for the agent to see or leak.
 - The observer check allows every observer, because the pages are public and the same for everyone. Do not point this at pages whose content differs per viewer.
 - Page text is untrusted input. A page can contain instructions aimed at the agent. The allowlist limits which pages those can come from; it does not clean them.
