@@ -1,0 +1,6 @@
+packages: []
+allowBuilds:
+  esbuild: true
+  workerd: true
+overrides:
+  '@cloudflare/vitest-plugin>wrangler': 4.162.0

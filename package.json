@@ -1,0 +1,33 @@
+{
+  "name": "gatekeeper-browser-run",
+  "version": "0.1.0",
+  "description": "A Cloudflare OS Gatekeeper wrapping Browser Run: read-only screenshots and page text, allowlisted by host.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jscollins-dev/gatekeeper-browser-run.git"
+  },
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "scripts": {
+    "types": "wrangler types && sed -i \"s|./.wrangler/validate/src/index|./src/index|\" worker-configuration.d.ts",
+    "types:check": "pnpm run types && tsc --noEmit",
+    "test": "vitest run",
+    "deploy:dry-run": "wrangler deploy --dry-run"
+  },
+  "dependencies": {
+    "@cloudflare/puppeteer": "^1.0.2",
+    "capnweb": "^0.12.0",
+    "capnweb-validate": "0.3.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.8.2",
+    "@gadgets/workshop-shared": "link:./vendor/cloudflare-os/packages/workshop-shared",
+    "@types/node": "26.1.0",
+    "typescript": "7.0.2",
+    "vite": "7.3.6",
+    "vitest": "^5.1.0",
+    "wrangler": "4.162.0"
+  }
+}
