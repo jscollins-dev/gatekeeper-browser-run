@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { toPngBytes } from "../src/browser.js";
+import TYPES_CODE from "../src/types-code.js";
+import typesDts from "../src/types.d.ts?raw";
 import { describeCustomAccount, describeCustomVendor } from "../src/custom.js";
 import {
   checkUrl,
@@ -280,5 +283,38 @@ describe("safe errors", () => {
     }
     expect(thrown).toHaveLength(5);
     for (const error of thrown) expect(error).toBeInstanceOf(SafeError);
+  });
+});
+
+describe("screenshot bytes", () => {
+  const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3];
+  class Sub extends Uint8Array {}
+
+  it("returns a plain Uint8Array copy, even for a subclass", () => {
+    const input = new Sub(png);
+    const out = toPngBytes(input);
+    expect(out.constructor).toBe(Uint8Array);
+    expect(Array.from(out)).toEqual(png);
+    expect(out).not.toBe(input);
+    expect(out.buffer).not.toBe(input.buffer);
+  });
+
+  it("refuses empty data and data without the PNG signature, without a URL", () => {
+    for (const bad of [new Uint8Array(0), new Uint8Array([1, 2, 3]), new Uint8Array(png.slice(0, 7))]) {
+      expect(() => toPngBytes(bad)).toThrow(SafeError);
+    }
+    expect(() => toPngBytes(new Uint8Array(0))).toThrow(/empty/);
+    expect(() => toPngBytes(new Uint8Array([1]))).toThrow(/not a PNG/);
+  });
+});
+
+describe("types text", () => {
+  it("tells the agent how to show a screenshot", () => {
+    expect(TYPES_CODE).toContain("writeBytes");
+    expect(TYPES_CODE).toContain("worktree://");
+  });
+
+  it("matches src/types.d.ts", () => {
+    expect(TYPES_CODE).toBe(typesDts);
   });
 });

@@ -11,6 +11,10 @@ export interface ImageResult {
   width: number;
   height: number;
   mediaType: "image/png";
+  /**
+   * The raw PNG bytes. The chat does not show bytes by itself, and executeCode output is text only,
+   * so do not log them or put base64 or a data: URI in the reply. See BrowserSession.screenshot.
+   */
   data: Uint8Array;
 }
 
@@ -32,7 +36,14 @@ export interface RenderedText {
  * daily call cap. Errors name the host and path and an error class, never a query string. The session cannot click, type, submit forms or log in.
  */
 export interface BrowserSession {
-  /** PNG screenshot of the viewport area of an allowlisted page. */
+  /**
+   * PNG screenshot of the viewport area of an allowlisted page. To show it in the chat, write the
+   * bytes into a worktree, then reference that file in the reply:
+   *   const bytes = (await env.BROWSER.screenshot(url, "desktop")).data;
+   *   await env.OUTPUTS.writeBytes("shot.png", bytes);
+   * and reply with ![alt](worktree://OUTPUTS/shot.png) (use the real worktree binding name).
+   * To look at it yourself, readFile that path.
+   */
   screenshot(url: string, viewport: BrowserViewport): Promise<ImageResult>;
   /** Visible text of an allowlisted page after its scripts have run. */
   renderText(url: string): Promise<RenderedText>;

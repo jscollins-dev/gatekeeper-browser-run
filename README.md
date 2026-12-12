@@ -4,7 +4,7 @@
 
 ## Example
 
-You ask the agent: "screenshot my site at phone width". It calls this Gatekeeper and gets back a PNG.
+You ask the agent: "screenshot my site at phone width". It calls this Gatekeeper, which returns the screenshot as PNG bytes; the agent then saves them to a worktree so the chat can show the image (see "Showing screenshots in the chat").
 
 - If you ask for a site that is not on your list, the call is refused.
 - If a listed page redirects to a site that is not on your list, the redirect is refused and no screenshot is returned.
@@ -26,7 +26,7 @@ Verified live, on one cloudflare-os-starter deployment, on 2026-12-12:
 - An allowlisted path that answers with a 302 redirect to `example.com` was refused at the redirect hop, and no screenshot was produced.
 - `ALLOWED_HOSTS` and `DAILY_CAP`, set as Worker secrets, survived a `cf-os deploy` and were used (see "Setting the configuration in the starter").
 
-Not verified live: popups and `window.open`, the daily cap actually refusing a call, `ALLOW_ALL_HOSTS`, macOS, and any starter other than that one.
+Not verified live: the screenshot display flow described in "Showing screenshots in the chat" (writing the bytes to a worktree and showing them in the chat). It is to be confirmed after redeploy. Also not verified: popups and `window.open`, the daily cap actually refusing a call, `ALLOW_ALL_HOSTS`, macOS, and any starter other than that one.
 
 Known limits, described in detail below: a popup's first request can be made before its interception is attached; WebSockets, service workers and CORS preflight requests are outside interception; DNS resolution is not checked; the daily cap is per Gatekeeper instance.
 
@@ -41,13 +41,23 @@ screenshot(url: string, viewport: "desktop" | "tablet" | "mobile"): Promise<Imag
 renderText(url: string): Promise<RenderedText>
 ```
 
-- `screenshot` returns a PNG of the viewport area. Viewports are desktop 1920x1080, tablet 820x1180 and mobile 390x844.
+- `screenshot` returns the raw PNG bytes of the viewport area in `data`. They are not displayed on their own. Viewports are desktop 1920x1080, tablet 820x1180 and mobile 390x844.
 - `renderText` returns the page title and the visible text after the page's scripts have run (capped at 100,000 characters).
 - Both results carry `url` (what was asked for) and `finalUrl` (where the page was when the capture finished, sampled after the capture). `finalUrl` has been checked against the allowlist.
 - Only `https` URLs on the default port are accepted. URLs with a username or password are refused.
 - Each call is recorded as an observation in the Cloudflare OS approval queue before the browser runs.
 
 The agent has no click, type, form submit or login operation.
+
+## Showing screenshots in the chat
+
+The chat does not display image bytes by itself, and `executeCode` output is text only. The image shows only after the agent writes it to a worktree and references that file in its reply:
+
+1. Save the bytes: `const bytes = (await env.BROWSER.screenshot(url, "desktop")).data; await env.OUTPUTS.writeBytes("shot.png", bytes);`
+2. Reply with `![alt](worktree://OUTPUTS/shot.png)`, using the real worktree binding name.
+3. To look at the image itself, the agent can `readFile` that path.
+
+Do not log the bytes or put base64 in the reply. `data:` URIs are not displayed by the chat. These steps are also in the type comments the agent sees.
 
 ## What "read-only" means here, and what it does not
 
