@@ -13,7 +13,7 @@ export interface ImageResult {
   mediaType: "image/png";
   /**
    * The raw PNG bytes. The chat does not show bytes by itself, and executeCode output is text only,
-   * so do not log them or put base64 or a data: URI in the reply. See BrowserSession.screenshot.
+   * so do not log them or put base64 in the reply. See BrowserSession.screenshot for how to show them.
    */
   data: Uint8Array;
 }
@@ -37,12 +37,11 @@ export interface RenderedText {
  */
 export interface BrowserSession {
   /**
-   * PNG screenshot of the viewport area of an allowlisted page. To show it in the chat, write the
-   * bytes into a worktree, then reference that file in the reply:
-   *   const bytes = (await env.BROWSER.screenshot(url, "desktop")).data;
-   *   await env.OUTPUTS.writeBytes("shot.png", bytes);
-   * and reply with ![alt](worktree://OUTPUTS/shot.png) (use the real worktree binding name).
-   * To look at it yourself, readFile that path.
+   * PNG screenshot of the viewport area of an allowlisted page. To let the user see it, put the PNG
+   * into a Gadget or view (the Gadget viewer): its frames allow img-src data:, and the user opens it there.
+   * Only on a newer cloudflare-os with worktree:// image rendering in chat (present in 4ba0950), write
+   * the bytes to a worktree with writeBytes and reply with ![alt](worktree://<ITS_BINDING>/file.png).
+   * <ITS_BINDING> is a placeholder for the real binding name of a worktree, not a literal name.
    */
   screenshot(url: string, viewport: BrowserViewport): Promise<ImageResult>;
   /** Visible text of an allowlisted page after its scripts have run. */
