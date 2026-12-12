@@ -1,5 +1,14 @@
 import type { BrowserViewport } from "./types.js";
 
+/**
+ * An error whose message was written here and is safe to show an agent or a log: it holds no query
+ * string, fragment, credentials or raw input. Anything else that reaches the edge of the Gatekeeper
+ * (Puppeteer and browser errors in particular) is replaced, not forwarded.
+ */
+export class SafeError extends Error {
+  override name = "SafeError";
+}
+
 /** Calls per UTC day for one Gatekeeper instance, when DAILY_CAP is unset. */
 export const DEFAULT_DAILY_CAP = 50;
 
@@ -105,7 +114,7 @@ export function parseCap(raw: unknown): number {
   if (raw === undefined || raw === null || raw === "") return DEFAULT_DAILY_CAP;
   const text = typeof raw === "number" && Number.isSafeInteger(raw) ? String(raw) : raw;
   if (typeof text !== "string" || !/^(0|[1-9]\d{0,6})$/.test(text) || Number(text) > MAX_DAILY_CAP) {
-    throw new Error(`DAILY_CAP must be a whole number from 0 to ${MAX_DAILY_CAP} (0 refuses every call).`);
+    throw new SafeError(`DAILY_CAP must be a whole number from 0 to ${MAX_DAILY_CAP} (0 refuses every call).`);
   }
   return Number(text);
 }
@@ -124,28 +133,28 @@ export function checkUrl(raw: string, policy: PolicyConfig): URL {
   try {
     url = new URL(raw);
   } catch {
-    throw new Error("Refused: not a valid URL.");
+    throw new SafeError("Refused: not a valid URL.");
   }
   if (url.protocol !== "https:") {
-    throw new Error("Refused: only https URLs are allowed.");
+    throw new SafeError("Refused: only https URLs are allowed.");
   }
   if (url.username || url.password) {
-    throw new Error("Refused: URLs with credentials are not allowed.");
+    throw new SafeError("Refused: URLs with credentials are not allowed.");
   }
   // The URL parser drops a port that is the scheme's default, so any port left is not 443.
   if (url.port) {
-    throw new Error("Refused: only the default https port (443) is allowed.");
+    throw new SafeError("Refused: only the default https port (443) is allowed.");
   }
   // The same normalization the allowlist entries get, so "example.com." and "www.example.com" match
   // an entry written either way.
   const host = normalizeHost(url.hostname);
   if (!isWellFormedHost(host)) {
-    throw new Error("Refused: the host is not a well-formed public host name.");
+    throw new SafeError("Refused: the host is not a well-formed public host name.");
   }
   if (policy.allowAll) return url;
   if (!policy.hosts.includes(host)) {
     const list = policy.hosts.length ? policy.hosts.join(", ") : "empty: no hosts are configured";
-    throw new Error(`Refused: ${host} is not on the allowlist (${list}).`);
+    throw new SafeError(`Refused: ${host} is not on the allowlist (${list}).`);
   }
   return url;
 }
@@ -206,7 +215,7 @@ export function recordDecision(log: RefusalLog, request: BrowserRequest, decisio
  * being captured); a popup that is anywhere but blank or an allowed URL also refuses the capture.
  */
 export function settleLoad(log: RefusalLog, urls: readonly string[], policy: PolicyConfig): URL {
-  if (log.navigations.length) throw new Error(`Refused: ${log.navigations[0]}`);
+  if (log.navigations.length) throw new SafeError(`Refused: ${log.navigations[0]}`);
   const [pageUrl, ...popupUrls] = urls;
   const final = checkUrl(pageUrl ?? "", policy);
   for (const popup of popupUrls) {
@@ -214,7 +223,7 @@ export function settleLoad(log: RefusalLog, urls: readonly string[], policy: Pol
     try {
       checkUrl(popup, policy);
     } catch {
-      throw new Error("Refused: the page opened a window that left the allowlist.");
+      throw new SafeError("Refused: the page opened a window that left the allowlist.");
     }
   }
   return final;
@@ -222,7 +231,7 @@ export function settleLoad(log: RefusalLog, urls: readonly string[], policy: Pol
 
 export function checkViewport(v: string): BrowserViewport {
   if (Object.hasOwn(VIEWPORTS, v)) return v as BrowserViewport;
-  throw new Error("Refused: viewport must be desktop, tablet or mobile.");
+  throw new SafeError("Refused: viewport must be desktop, tablet or mobile.");
 }
 
 /** Calls are counted per UTC day. */

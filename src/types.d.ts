@@ -5,7 +5,7 @@ export type BrowserViewport = "desktop" | "mobile" | "tablet";
 export interface ImageResult {
   /** The URL that was requested. */
   url: string;
-  /** Where the page ended up after redirects. Always an allowed URL; an off-list redirect is refused instead. */
+  /** Where the page was when the capture finished. Always an allowed URL; a navigation off the list is refused instead. */
   finalUrl: string;
   viewport: BrowserViewport;
   width: number;
@@ -18,7 +18,7 @@ export interface ImageResult {
 export interface RenderedText {
   /** The URL that was requested. */
   url: string;
-  /** Where the page ended up after redirects. Always an allowed URL; an off-list redirect is refused instead. */
+  /** Where the page was when the capture finished. Always an allowed URL; a navigation off the list is refused instead. */
   finalUrl: string;
   title: string;
   text: string;
@@ -29,7 +29,7 @@ export interface RenderedText {
  * operator has allowlisted (exact hosts, plus a leading www.) on the default port are accepted;
  * anything else is refused, and so is a redirect that leaves the list. The page's own scripts run
  * and may load GET subresources from other origins, but non-GET requests are blocked. There is a
- * daily call cap. The session cannot click, type, submit forms or log in.
+ * daily call cap. Errors name the host and path and an error class, never a query string. The session cannot click, type, submit forms or log in.
  */
 export interface BrowserSession {
   /** PNG screenshot of the viewport area of an allowlisted page. */

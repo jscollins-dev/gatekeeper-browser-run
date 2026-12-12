@@ -12,6 +12,7 @@ import {
   parsePolicy,
   recordDecision,
   redactUrl,
+  SafeError,
   settleLoad,
 } from "../src/policy.js";
 
@@ -258,5 +259,26 @@ describe("capture refusal (R1)", () => {
     expect(() => settleLoad(log, ["about:blank"], policy)).toThrow(/Refused/);
     expect(() => settleLoad(log, ["https://example.com/", "https://evil.test/?token=SECRET"], policy)).toThrow(/window/);
     expect(settleLoad(log, ["https://example.com/", "https://example.org/"], policy).hostname).toBe("example.com");
+  });
+});
+
+describe("safe errors", () => {
+  it("raises policy refusals and bad config as SafeError", () => {
+    const thrown: unknown[] = [];
+    for (const f of [
+      () => checkUrl("https://evil.test/?token=SECRET", policy),
+      () => checkUrl("SECRET", policy),
+      () => checkViewport("SECRET"),
+      () => parseCap("SECRET"),
+      () => settleLoad({ navigations: ["blocked"] }, [], policy),
+    ]) {
+      try {
+        f();
+      } catch (error) {
+        thrown.push(error);
+      }
+    }
+    expect(thrown).toHaveLength(5);
+    for (const error of thrown) expect(error).toBeInstanceOf(SafeError);
   });
 });
