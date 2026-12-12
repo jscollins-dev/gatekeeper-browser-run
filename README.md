@@ -2,9 +2,23 @@
 
 Read-only screenshots and page text, allowlisted by host.
 
-A [Cloudflare OS](https://github.com/cloudflare/cloudflare-os) Gatekeeper that wraps Cloudflare Browser Run. An agent can ask it for a screenshot of a page or for the visible text of a page, on hosts the operator has listed, and nothing else.
+[Cloudflare OS](https://github.com/cloudflare/cloudflare-os) is a browser workspace where an AI agent works with tools you give it. A Gatekeeper is a small Cloudflare Worker that holds access to one outside service and exposes only a few narrow actions to the agent. This Gatekeeper wraps Cloudflare Browser Run and lets the agent screenshot or read pages on sites you have listed, and nothing else.
 
-Status: early. It was built for a one-person web business, and the policy code is unit tested.
+## Example
+
+You ask the agent: "screenshot my site at phone width". It calls this Gatekeeper and gets back a PNG.
+
+- If you ask for a site that is not on your list, the call is refused.
+- If a listed page redirects to a site that is not on your list, the redirect is refused and no screenshot is returned.
+- The agent cannot click, type, submit a form or log in. Those operations do not exist in what it can call.
+
+## Who it is for
+
+People running Cloudflare OS who want their agent to check their own sites visually, without handing the agent a full browser.
+
+## Status
+
+Early. It was built for a one-person web business, and the policy code is unit tested. The API may change.
 
 Verified live, on one cloudflare-os-starter deployment, on 2026-12-12:
 
@@ -12,11 +26,15 @@ Verified live, on one cloudflare-os-starter deployment, on 2026-12-12:
 - A request for `example.com`, which was not on the list, was refused.
 - `renderText` on an allowlisted site worked.
 - An allowlisted path that answers with a 302 redirect to `example.com` was refused at the redirect hop, and no screenshot was produced.
-- The configuration path below worked end to end: `ALLOWED_HOSTS` and `DAILY_CAP` set as Worker secrets survived a `cf-os deploy`.
+- `ALLOWED_HOSTS` and `DAILY_CAP`, set as Worker secrets, survived a `cf-os deploy` and were used (see "Setting the configuration in the starter").
 
-Not verified live: popups and `window.open`, the daily cap actually refusing a call, `ALLOW_ALL_HOSTS`, macOS, and any starter other than that one. Known limits, described in detail below: a popup's first request can be made before its interception is attached; WebSockets, service workers and CORS preflight requests are outside interception; DNS resolution is not checked; the daily cap is per Gatekeeper instance. The API may change.
+Not verified live: popups and `window.open`, the daily cap actually refusing a call, `ALLOW_ALL_HOSTS`, macOS, and any starter other than that one.
 
-Credit: the Gatekeeper scaffolding (the RPC classes, validators, vendor and account wiring, and the icon) is adapted from the example `packages/custom-gatekeeper` in [cloudflare-os-starter](https://github.com/cloudflare/cloudflare-os-starter), which is Apache-2.0 like this repository. The browser, policy and tests are new.
+Known limits, described in detail below: a popup's first request can be made before its interception is attached; WebSockets, service workers and CORS preflight requests are outside interception; DNS resolution is not checked; the daily cap is per Gatekeeper instance.
+
+## Credit
+
+The Gatekeeper scaffolding (the RPC classes, validators, vendor and account wiring, and the icon) is adapted from the example `packages/custom-gatekeeper` in [cloudflare-os-starter](https://github.com/cloudflare/cloudflare-os-starter), which is Apache-2.0 like this repository. The browser, policy and tests are new.
 
 ## What it gives an agent
 
@@ -67,14 +85,7 @@ This repository's own `tsconfig.json`, `package.json`, `scripts` and `vendor/clo
 
 Variables you put in `wrangler.jsonc` do not reach the deployed Worker. This was checked against the starter's generator (`packages/cf-os/src/core/deployment.ts`): `cf-os deploy` writes a fresh `wrangler.prod.jsonc` for each Worker and, for the custom Gatekeeper, sets `vars` to exactly `CUSTOM_NAME` and `CUSTOM_MESSAGE` from `deployment.jsonc`. There is no setting in `deployment.jsonc` for extra variables. Plain variables set in the dashboard are replaced by the next deploy, because it does not pass `--keep-vars`.
 
-What does work: Worker secrets. The starter's deploy code states that `wrangler deploy` keeps the secrets of the Worker it uploads and that nothing in `cf-os deploy` sets or deletes a secret on this Worker. The Worker reads a secret as `env.NAME`, the same as a variable. Set each value once, with the name of your custom Gatekeeper Worker (`customGatekeeper` under `workers` in `deployment.jsonc`):
-
-```sh
-pnpm exec wrangler secret put ALLOWED_HOSTS --name <your-custom-gatekeeper-worker>
-pnpm exec wrangler secret put DAILY_CAP --name <your-custom-gatekeeper-worker>
-```
-
-Set all three values the same way. `ALLOW_ALL_HOSTS` is only needed if you accept its risk (see below); leave it unset otherwise:
+What does work: Worker secrets. The starter's deploy code states that `wrangler deploy` keeps the secrets of the Worker it uploads and that nothing in `cf-os deploy` sets or deletes a secret on this Worker. The Worker reads a secret as `env.NAME`, the same as a variable. Set each value once, with the name of your custom Gatekeeper Worker (`customGatekeeper` under `workers` in `deployment.jsonc`). `ALLOW_ALL_HOSTS` is only needed if you accept its risk (see below); leave it unset otherwise:
 
 ```sh
 pnpm exec wrangler secret put ALLOWED_HOSTS --name <your-custom-gatekeeper-worker>
