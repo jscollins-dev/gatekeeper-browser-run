@@ -1,7 +1,5 @@
 # gatekeeper-browser-run
 
-Read-only screenshots and page text, allowlisted by host.
-
 [Cloudflare OS](https://github.com/cloudflare/cloudflare-os) is a browser workspace where an AI agent works with tools you give it. A Gatekeeper is a small Cloudflare Worker that holds access to one outside service and exposes only a few narrow actions to the agent. This Gatekeeper wraps Cloudflare Browser Run and lets the agent screenshot or read pages on sites you have listed, and nothing else.
 
 ## Example
