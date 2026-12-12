@@ -310,8 +310,9 @@ describe("screenshot bytes", () => {
 
 describe("types text", () => {
   it("tells the agent how to show a screenshot", () => {
-    expect(TYPES_CODE).toContain("writeBytes");
-    expect(TYPES_CODE).toContain("worktree://");
+    expect(TYPES_CODE).toContain("Gadget viewer");
+    expect(TYPES_CODE).toContain("<ITS_BINDING>");
+    expect(TYPES_CODE).not.toContain("OUT" + "PUTS");
   });
 
   it("matches src/types.d.ts", () => {
